@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: devsync-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: devsync-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: devsync-redis
+          property: connectionString
+      - key: BACKEND_CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_PUBLIC_URL
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_OAUTH_REDIRECT_URI
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        sync: false
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+
+  - type: redis
+    name: devsync-redis
+    plan: starter
+    ipAllowList: []
+
+databases:
+  - name: devsync-db
+    plan: starter
+    databaseName: devsync
+    user: devsync
