@@ -3,6 +3,7 @@ import hmac
 import json
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -22,8 +23,8 @@ from app.websockets.manager import manager
 
 
 @pytest.fixture
-async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def db_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'e2e_test.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 

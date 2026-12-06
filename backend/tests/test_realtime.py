@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,8 +12,8 @@ from app.models import Base
 
 
 @pytest.fixture
-async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def db_session(tmp_path: Path) -> AsyncGenerator[AsyncSession, None]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'realtime_test.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 

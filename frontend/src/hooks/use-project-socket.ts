@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/use-auth-store";
 import { useRealtimeStore } from "@/store/use-realtime-store";
@@ -20,10 +20,14 @@ const WS_BASE_URL =
     "ws"
   );
 
+const POLLING_FALLBACK_INTERVAL_MS = 5000;
+const MAX_HANDSHAKE_RETRIES = 2;
+
 export function useProjectSocket(projectId: string | null) {
   const queryClient = useQueryClient();
   const accessToken = useAuthStore((s) => s.accessToken);
   const currentUser = useAuthStore((s) => s.user);
+  const [isPollingFallback, setIsPollingFallback] = useState(false);
 
   const {
     setConnectionStatus,
@@ -41,11 +45,14 @@ export function useProjectSocket(projectId: string | null) {
     if (!projectId || !accessToken) {
       setConnectionStatus("disconnected");
       setSocketSender(null);
+      setIsPollingFallback(false);
       return;
     }
 
     let isDisposed = false;
     let reconnectAttempt = 0;
+    let handshakeFailures = 0;
+    let hasOpenedOnce = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     const activeTypingTimers = typingTimersRef.current;
 
@@ -53,6 +60,7 @@ export function useProjectSocket(projectId: string | null) {
       if (isDisposed) return;
       setConnectionStatus("connecting");
 
+      let openedThisAttempt = false;
       const wsUrl = `${WS_BASE_URL}/api/v1/ws/${projectId}?token=${encodeURIComponent(accessToken)}`;
       const ws = new WebSocket(wsUrl);
       socketRef.current = ws;
@@ -62,7 +70,11 @@ export function useProjectSocket(projectId: string | null) {
           ws.close();
           return;
         }
+        openedThisAttempt = true;
+        hasOpenedOnce = true;
         reconnectAttempt = 0;
+        handshakeFailures = 0;
+        setIsPollingFallback(false);
         setConnectionStatus("connected");
         setSocketSender((type, payload) => {
           if (ws.readyState !== WebSocket.OPEN) {
@@ -196,6 +208,16 @@ export function useProjectSocket(projectId: string | null) {
           setConnectionStatus("disconnected");
           return;
         }
+        if (!openedThisAttempt) {
+          handshakeFailures += 1;
+          setIsPollingFallback(true);
+        }
+        // If the server never accepted a WebSocket handshake (e.g. Vercel serverless),
+        // stop retrying after a couple of checks and rely on 5-second polling.
+        if (!hasOpenedOnce && handshakeFailures >= MAX_HANDSHAKE_RETRIES) {
+          setConnectionStatus("disconnected");
+          return;
+        }
         setConnectionStatus("connecting");
         const delayMs = Math.min(1000 * 2 ** reconnectAttempt, 30000);
         reconnectAttempt += 1;
@@ -203,6 +225,9 @@ export function useProjectSocket(projectId: string | null) {
       };
 
       ws.onerror = () => {
+        if (!openedThisAttempt) {
+          setIsPollingFallback(true);
+        }
         if (ws.readyState === WebSocket.OPEN) {
           ws.close();
         }
@@ -221,6 +246,7 @@ export function useProjectSocket(projectId: string | null) {
       }
       setSocketSender(null);
       setConnectionStatus("disconnected");
+      setIsPollingFallback(false);
       if (socketRef.current) {
         if (socketRef.current.readyState === WebSocket.OPEN) {
           socketRef.current.close();
@@ -238,4 +264,30 @@ export function useProjectSocket(projectId: string | null) {
     setUserTyping,
     setSocketSender,
   ]);
+
+  // Graceful 5-second background polling fallback when persistent WebSockets are unavailable
+  useEffect(() => {
+    if (!projectId || !accessToken || !isPollingFallback) {
+      return;
+    }
+
+    const pollActiveQueries = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ["project-tasks", projectId],
+        refetchType: "active",
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["project-messages", projectId],
+        refetchType: "active",
+      });
+    };
+
+    const intervalId = setInterval(pollActiveQueries, POLLING_FALLBACK_INTERVAL_MS);
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [projectId, accessToken, isPollingFallback, queryClient]);
 }

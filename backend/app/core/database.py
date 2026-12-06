@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import text
@@ -7,22 +8,27 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
 is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+is_serverless = os.getenv("VERCEL") == "1"
 
 engine_kwargs: dict[str, object] = {
     "echo": settings.DB_ECHO,
 }
 if not is_sqlite:
-    engine_kwargs.update(
-        {
-            "pool_pre_ping": True,
-            "pool_size": settings.DB_POOL_SIZE,
-            "max_overflow": settings.DB_MAX_OVERFLOW,
-        }
-    )
+    if is_serverless:
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs.update(
+            {
+                "pool_pre_ping": True,
+                "pool_size": settings.DB_POOL_SIZE,
+                "max_overflow": settings.DB_MAX_OVERFLOW,
+            }
+        )
 
 engine: AsyncEngine = create_async_engine(settings.DATABASE_URL, **engine_kwargs)
 

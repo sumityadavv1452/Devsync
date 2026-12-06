@@ -27,13 +27,21 @@ def get_redis_client() -> aioredis.Redis:
         or _redis_loop is not current_loop
         or (_redis_loop is not None and _redis_loop.is_closed())
     ):
-        _redis_client = aioredis.from_url(
-            settings.REDIS_URL,
-            encoding="utf-8",
-            decode_responses=True,
-            socket_connect_timeout=0.35,
-            socket_timeout=0.5,
-        )
+        redis_url = settings.REDIS_URL.strip()
+        is_tls = redis_url.startswith("rediss://")
+        timeout_seconds = 2.0 if is_tls else 0.35
+
+        client_kwargs: dict[str, object] = {
+            "encoding": "utf-8",
+            "decode_responses": True,
+            "socket_connect_timeout": timeout_seconds,
+            "socket_timeout": 2.0 if is_tls else 0.5,
+            "retry_on_timeout": False,
+        }
+        if is_tls and "ssl_cert_reqs" not in redis_url:
+            client_kwargs["ssl_cert_reqs"] = None
+
+        _redis_client = aioredis.from_url(redis_url, **client_kwargs)
         _redis_loop = current_loop
     return _redis_client
 
@@ -59,7 +67,10 @@ async def close_redis_client() -> None:
     """Close the shared Redis client on application shutdown."""
     global _redis_client, _redis_loop
     if _redis_client is not None:
-        await _redis_client.aclose()
+        try:
+            await _redis_client.aclose()
+        except Exception as exc:  # pragma: no cover - defensive shutdown guard
+            logger.debug("Redis client close skipped: %s", exc)
         _redis_client = None
         _redis_loop = None
 
