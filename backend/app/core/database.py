@@ -19,6 +19,8 @@ engine_kwargs: dict[str, object] = {
     "echo": settings.DB_ECHO,
 }
 if not is_sqlite:
+    if "-pooler" in settings.DATABASE_URL:
+        engine_kwargs["connect_args"] = {"statement_cache_size": 0}
     if is_serverless:
         engine_kwargs["poolclass"] = NullPool
     else:
